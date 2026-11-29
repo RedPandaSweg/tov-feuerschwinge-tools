@@ -111,7 +111,7 @@ function mergePersonAssignments(state, bundle, identityMap) {
   return state;
 }
 
-export function planUserImport(bundle, choices = {}, actorChoices = {}) {
+export function planUserImport(bundle, choices = {}, actorChoices = {}, { includeActors = true } = {}) {
   validateUserBundle(bundle);
   const rows = bundle.users.map(source => {
     const identity = game.users.filter(u => [source.id, ...(source.identities ?? [])].some(id => identityMatches(u, id)));
@@ -124,15 +124,14 @@ export function planUserImport(bundle, choices = {}, actorChoices = {}) {
   });
   const targets = rows.filter(r => !["new", "skip"].includes(r.targetId)).map(r => r.targetId);
   if (new Set(targets).size !== targets.length) throw new Error(uiText("TOVF.Interface.MultipleSourceUsersAreAssignedToThe_e5adec", "Mehrere Quellbenutzer sind demselben Zielbenutzer zugeordnet."));
-  const actors = bundle.actors.map(source => {
+  const actors = includeActors ? bundle.actors.map(source => {
     const matches = game.actors.filter(a => actorId(a) === source.id);
-    const byName = game.actors.filter(a => a.name === source.name && a.type === source.type);
-    const suggested = matches.length === 1 ? matches[0] : matches.length === 0 && byName.length === 1 ? byName[0] : null;
+    const suggested = matches.length === 1 ? matches[0] : null;
     const targetId = actorChoices[source.id] ?? suggested?.id ?? "skip";
     const target = game.actors.get(targetId);
     if (targetId !== "skip" && !target) throw new Error(uiText("TOVF.Interface.TheSelectedTargetCharacterIsMissing_caa0bb", "Gewählter Zielcharakter fehlt."));
-    return { source, targetId, target, reason: matches.length === 1 ? "Transferkennung" : suggested ? uiText("TOVF.Interface.NameAndTypeReviewAssignment_a05af2", "Name und Typ – Zuordnung prüfen") : uiText("TOVF.Interface.CharacterIsMissing_99d80e", "Charakter fehlt") };
-  });
+    return { source, targetId, target, reason: matches.length === 1 ? "Transferkennung" : uiText("TOVF.Interface.CharacterIsMissing_99d80e", "Charakter fehlt") };
+  }) : [];
   const targetActors = actors.filter(a => a.target).map(a => a.targetId);
   if (new Set(targetActors).size !== targetActors.length) throw new Error(uiText("TOVF.Interface.MultipleSourceCharactersAreAssignedToThe_306b1d", "Mehrere Quellcharaktere sind demselben Zielcharakter zugeordnet."));
   return { rows, actors };
@@ -151,7 +150,7 @@ let busy = false;
 export async function importUserBundle(bundle, { choices = {}, actorChoices = {}, applyActors = true, sessionPlayers = false } = {}) {
   assertGM();
   if (busy) throw new Error(uiText("TOVF.Interface.AUserImportIsAlreadyRunning_fda359", "Ein Benutzerimport läuft bereits."));
-  const plan = planUserImport(bundle, choices, actorChoices);
+  const plan = planUserImport(bundle, choices, actorChoices, { includeActors: applyActors });
   if (sessionPlayers && plan.rows.some(r => r.target && ![CONST.USER_ROLES.PLAYER, CONST.USER_ROLES.TRUSTED].includes(r.target.role))) throw new Error(uiText("TOVF.Interface.ForSessionUsersSelectANewAccount_f22f95", "Für Sessionbenutzer bitte einen neuen Zugang oder einen bestehenden Player auswählen. Spielleiterzugänge der Sessionwelt bleiben erhalten."));
   // Check every new account before making changes; Assistants cannot create full GMs.
   if (plan.rows.some(row => row.targetId === "new" && (sessionPlayers ? CONST.USER_ROLES.PLAYER : row.source.role) > game.user.role)) {

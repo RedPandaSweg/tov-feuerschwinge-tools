@@ -52,7 +52,7 @@ export class UserTransferApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
 /** Optional identity import before session content is mutated. */
 export async function reviewSessionUsers(bundle, sessionActors = []) {
-  const plan = planUserImport(bundle);
+  const plan = planUserImport(bundle, {}, {}, { includeActors: false });
   const playerUsers = game.users.filter(user => [CONST.USER_ROLES.PLAYER, CONST.USER_ROLES.TRUSTED].includes(user.role));
   for (const row of plan.rows) {
     if (row.target && playerUsers.includes(row.target)) continue;
