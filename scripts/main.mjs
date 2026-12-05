@@ -17,7 +17,7 @@ const BLACK_FLAG_FEATURE_MODULES = Object.freeze({
   concentration: "./concentration.mjs?v=3.7.8-safe-documents-1",
   migrations: "./core/migrations.mjs",
   namespaceMigration: "./core/namespace-migration.mjs?v=3.8.0-storage-api-2",
-  compendiumTransfer: "./transfer/compendium-transfer.mjs?v=3.6.2-transfer-integrity-9",
+  compendiumTransfer: "./transfer/compendium-transfer.mjs?v=3.14.1-transfer-identities-10",
   sessionTransfer: "./transfer/session-transfer.mjs?v=3.7.8-safe-documents-1",
   characterCreation: "./integrations/character-creation-overrides.mjs",
   weaponOptions: "./integrations/weapon-option-activities.mjs?v=3.2.4-tooltip-links-2",

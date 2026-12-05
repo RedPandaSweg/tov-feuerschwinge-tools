@@ -373,6 +373,7 @@ async function planDocumentSynchronization(pack, sourceDocuments, sourceCollecti
     pack: pack.collection,
     identities: [...duplicateTransferIds]
   });
+  const candidates = [];
   for (const source of sourceDocuments) {
     const data = foundry.utils.deepClone(source);
     let transferId = foundry.utils.getProperty(data, `flags.${MODULE_ID}.${TRANSFER_FLAG}.id`);
@@ -388,7 +389,12 @@ async function planDocumentSynchronization(pack, sourceDocuments, sourceCollecti
       }));
     }
     sourceTransferIds.add(transferId);
-    const identity = `${data.type ?? ""}\u0000${data.name}`;
+    candidates.push({ data, transferId, target: null });
+  }
+  // Reserve strong identities across the entire pack before considering names.
+  // Otherwise an earlier namesake can steal a later document's transfer target.
+  for (const candidate of candidates) {
+    const { data, transferId } = candidate;
     const transferTarget = byTransferId.get(transferId) ?? null;
     if (transferTarget && claimedTargetIds.has(transferTarget.id)) {
       throw new Error(game.i18n.format("TOVF.Transfer.Error.DuplicateTarget", {
@@ -397,15 +403,32 @@ async function planDocumentSynchronization(pack, sourceDocuments, sourceCollecti
         target: transferTarget.name
       }));
     }
+    if (transferTarget) {
+      candidate.target = transferTarget;
+      claimedTargetIds.add(transferTarget.id);
+    }
+  }
+  for (const candidate of candidates) {
+    if (candidate.target) continue;
+    const { data } = candidate;
+    const identity = `${data.type ?? ""}\u0000${data.name}`;
     const idTarget = byId.get(data._id);
     const safeIdTarget = idTarget
       && `${idTarget.type ?? ""}\u0000${idTarget.name}` === identity
       && !claimedTargetIds.has(idTarget.id)
       ? idTarget
       : null;
+    if (safeIdTarget) {
+      candidate.target = safeIdTarget;
+      claimedTargetIds.add(safeIdTarget.id);
+    }
+  }
+  for (const candidate of candidates) {
+    const { data } = candidate;
+    const identity = `${data.type ?? ""}\u0000${data.name}`;
     const nameMatches = (byIdentity.get(identity) ?? [])
       .filter(document => !claimedTargetIds.has(document.id));
-    const target = transferTarget ?? safeIdTarget ?? (nameMatches.length === 1 ? nameMatches[0] : null);
+    const target = candidate.target ?? (nameMatches.length === 1 ? nameMatches[0] : null);
     let targetId = target?.id ?? data._id;
     while (!target && (byId.has(targetId) || claimedTargetIds.has(targetId))) {
       targetId = foundry.utils.randomID();

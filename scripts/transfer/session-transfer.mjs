@@ -15,7 +15,7 @@ import {
   exportCompendiumFolder,
   importCompendiumBundle,
   importCompendiumFolder
-} from "./compendium-transfer.mjs?v=3.6.2-transfer-integrity-9";
+} from "./compendium-transfer.mjs?v=3.14.1-transfer-identities-10";
 
 const SESSION_FORMAT = "tov-feuerschwinge-session";
 const RESULT_FORMAT = "tov-feuerschwinge-session-result";

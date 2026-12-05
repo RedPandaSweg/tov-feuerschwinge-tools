@@ -208,20 +208,24 @@ export class StationEngine {
 
   static maxInvestment(station, state, availableDowntime, progressPerDowntime = null) {
     if (state.pendingRoll) return 0;
+    // Downtime is entered in ten-thousandths. Round the time required to
+    // finish UP to that precision, otherwise a positive remainder can become zero.
+    const completionTime = rate => {
+      const remaining = Math.max(0, Number(state.requiredProgress) - Number(state.progress ?? 0));
+      return Math.ceil(round(remaining / rate * 1e4, 4)) / 1e4;
+    };
     const fixedProgress = Number(station.fixedProgressPerDowntime);
     if (Number.isFinite(fixedProgress) && fixedProgress > 0) {
-      const remaining = Math.max(0, Number(state.requiredProgress) - Number(state.progress ?? 0));
-      return round(Math.min(remaining / fixedProgress, Math.max(0, Number(availableDowntime) || 0)), 6);
+      return round(Math.min(completionTime(fixedProgress), Math.max(0, Number(availableDowntime) || 0)), 4);
     }
     const interval = Math.max(EPSILON, Number(station.rollInterval) || 1);
     const missing = Math.max(0, interval - Number(state.intervalProgress ?? 0));
     let maximum = Math.min(missing, Math.max(0, Number(availableDowntime) || 0));
     const rate = Number(progressPerDowntime);
     if (Number.isFinite(rate) && rate > 0) {
-      const remainingProgress = Math.max(0, Number(state.requiredProgress) - Number(state.progress ?? 0));
-      maximum = Math.min(maximum, remainingProgress / rate);
+      maximum = Math.min(maximum, completionTime(rate));
     }
-    return round(maximum, 6);
+    return round(maximum, 4);
   }
 
   static calculateRewardQuantity(baseQuantity, rollRow, batches = 1) {
