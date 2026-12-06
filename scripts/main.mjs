@@ -1,7 +1,4 @@
 import { MODULE_ID } from "./core/constants.mjs";
-import { activateDowntime, registerDowntime } from "./downtime/main.mjs?v=3.13.0-investment-cap-1";
-import { activateVoidTaint, registerVoidTaint } from "./void-taint/main.mjs?v=3.3.0-void-taint-1";
-import { installBlackFlagCompatibility } from "./integrations/black-flag-compatibility.mjs?v=3.7.8-forward-consumption-1";
 import {
   loadStartupModule,
   notifyStartupFailures,
@@ -11,7 +8,28 @@ import {
   startupApi
 } from "./core/startup.mjs?v=3.8.0-isolated-feature-loads-1";
 
+let initialization = Promise.resolve();
+
+// These listeners must be installed as soon as this lightweight root module
+// is evaluated. Feature imports start only after both lifecycle boundaries are
+// protected, so a cold dependency graph cannot make the module miss init.
+Hooks.once("init", () => {
+  initialization = initializeModule().catch(error => {
+    console.error(`${MODULE_ID} | Root initialization failed.`, error);
+  });
+});
+
+Hooks.once("ready", () => {
+  void activateModule().catch(error => {
+    console.error(`${MODULE_ID} | Root activation failed.`, error);
+    notifyStartupFailures();
+  });
+});
+
 const BLACK_FLAG_FEATURE_MODULES = Object.freeze({
+  blackFlagCompatibility: "./integrations/black-flag-compatibility.mjs?v=3.7.8-forward-consumption-1",
+  downtime: "./downtime/main.mjs?v=3.13.0-investment-cap-1",
+  voidTaint: "./void-taint/main.mjs?v=3.3.0-void-taint-1",
   events: "./core/events.mjs?v=3.7.8-module-events-1",
   scheduler: "./core/scheduler.mjs?v=3.11.5-task-authority-1",
   concentration: "./concentration.mjs?v=3.7.8-safe-documents-1",
@@ -73,10 +91,9 @@ function featureModulesForSystem(systemId) {
 
 function bootstrapSystemId() {
   const setupSystem = game.data?.system;
-  return game.system?.id
-    ?? setupSystem?.id
+  return setupSystem?.id
     ?? (typeof setupSystem === "string" ? setupSystem : null)
-    ?? game.world?.system
+    ?? game.data?.world?.system
     ?? null;
 }
 
@@ -85,6 +102,7 @@ function bootstrapSystemId() {
 // a module entry point using top-level await finishes before it emits init.
 // Each feature import remains isolated by loadStartupModule().
 let features = new Map();
+let featureLoads = new Map();
 let loadedSystemId = null;
 let featuresReady = Promise.resolve(features);
 
@@ -92,18 +110,23 @@ function loadFeatures(systemId) {
   if (!systemId || loadedSystemId === systemId) return featuresReady;
   loadedSystemId = systemId;
   const definitions = featureModulesForSystem(systemId);
-  featuresReady = Promise.all(Object.entries(definitions).map(async ([id, path]) => (
-    [id, await loadStartupModule(id, new URL(path, import.meta.url).href)]
-  ))).then(loadedEntries => {
-    features = new Map(loadedEntries);
-    return features;
-  });
+  const loadedFeatures = new Map();
+  features = loadedFeatures;
+  featureLoads = new Map(Object.entries(definitions).map(([id, path]) => {
+    const loaded = loadStartupModule(id, new URL(path, import.meta.url).href)
+      .then(module => {
+        loadedFeatures.set(id, module);
+        return module;
+      });
+    return [id, loaded];
+  }));
+  featuresReady = Promise.all(featureLoads.values()).then(() => loadedFeatures);
   return featuresReady;
 }
 
-// Setup data is available before game.system in Foundry v14. Start imports as
-// early as possible without assuming that the initialized System object exists.
-void loadFeatures(bootstrapSystemId());
+async function waitForFeatureLoads(ids) {
+  await Promise.all(ids.map(id => featureLoads.get(id)).filter(Boolean));
+}
 
 function featureExport(feature, name) {
   const callback = features.get(feature)?.[name];
@@ -177,7 +200,7 @@ function foundationInitSteps() {
 
 function initSteps() {
   return compactSteps([
-    ["blackFlagCompatibility", installBlackFlagCompatibility],
+    step("blackFlagCompatibility", "blackFlagCompatibility", "installBlackFlagCompatibility"),
     step("simpleTileTriggers", "simpleTileTriggers", "registerSimpleTileTriggers"),
     step("sceneItemLoot", "sceneItemLoot", "registerSceneItemLoot"),
     step("sceneActionHud", "sceneActionHud", "registerSceneActionHud"),
@@ -211,8 +234,8 @@ function initSteps() {
     step("settingsCategories", "settingsCategories", "registerSettingsCategories"),
     step("namespaceMigration", "namespaceMigration", "registerNamespaceMigration"),
     step("migrationSettings", "migrations", "registerMigrationSettings"),
-    ["downtime", registerDowntime],
-    ["voidTaint", registerVoidTaint]
+    step("downtime", "downtime", "registerDowntime"),
+    step("voidTaint", "voidTaint", "registerVoidTaint")
   ]);
 }
 
@@ -241,16 +264,20 @@ function readyEarlySteps() {
   ]);
 }
 
-let initialization = Promise.resolve();
-
 async function initializeModule() {
-  await loadFeatures(game.system.id);
-  if (game.system.id === "dnd5e") {
+  const systemId = game.system.id;
+  const allFeaturesReady = loadFeatures(systemId);
+  if (systemId === "dnd5e") {
+    await allFeaturesReady;
     const registerExporter = featureExport("dnd5eBundleExporter", "registerDnd5eBundleExporter");
     if (registerExporter) runStartupStep("dnd5eBundleExporter", registerExporter);
     return;
   }
-  if (game.system.id !== "black-flag") return;
+  if (systemId !== "black-flag") return;
+
+  // Preserve the established foundation-before-compatibility order without
+  // making Argon's init integration wait for every unrelated feature import.
+  await waitForFeatureLoads(["sessionTransfer", "compatibility"]);
   runStartupSteps(foundationInitSteps());
   const installPhase = featureExport("compatibility", "installCompatibilityPhase");
   if (installPhase) {
@@ -258,6 +285,8 @@ async function initializeModule() {
       runStartupStep(`compatibility:${phase}`, () => installPhase(phase));
     }
   }
+
+  await allFeaturesReady;
   runStartupSteps(initSteps());
   const registerLinkTools = featureExport("linkTools", "registerLinkTools");
   if (registerLinkTools) queueMicrotask(() => runStartupStep("linkTools", registerLinkTools));
@@ -272,8 +301,10 @@ async function activateModule() {
   const namespaceMigrationSucceeded = migrateToolNamespace
     ? await runStartupStepAsync("namespaceMigrationRun", migrateToolNamespace)
     : false;
-  await runStartupStepAsync("downtimeActivation", activateDowntime);
-  await runStartupStepAsync("voidTaintActivation", activateVoidTaint);
+  const activateDowntime = featureExport("downtime", "activateDowntime");
+  if (activateDowntime) await runStartupStepAsync("downtimeActivation", activateDowntime);
+  const activateVoidTaint = featureExport("voidTaint", "activateVoidTaint");
+  if (activateVoidTaint) await runStartupStepAsync("voidTaintActivation", activateVoidTaint);
   const activateFeaturePool = featureExport("featurePool", "activateFeaturePoolIntegration");
   if (activateFeaturePool) await runStartupStepAsync("featurePoolActivation", activateFeaturePool);
   const createDrinks = featureExport("effectGroups", "createMagicalDrinkWorldItems");
@@ -306,17 +337,6 @@ async function activateModule() {
   notifyStartupFailures();
 }
 
-// These listeners must remain synchronous top-level registrations. Moving an
-// await above them can make Foundry emit init/ready before this module listens.
-Hooks.once("init", () => {
-  initialization = initializeModule().catch(error => {
-    console.error(`${MODULE_ID} | Root initialization failed.`, error);
-  });
-});
-
-Hooks.once("ready", () => {
-  void activateModule().catch(error => {
-    console.error(`${MODULE_ID} | Root activation failed.`, error);
-    notifyStartupFailures();
-  });
-});
+// Setup data is available before game.system in Foundry v14. Start guarded
+// feature preloading only after the root lifecycle listeners exist.
+void loadFeatures(bootstrapSystemId());
